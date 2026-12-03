@@ -30,6 +30,7 @@ export interface KeyBindings {
   slot2: string;
   slot3: string;
   slot4: string;
+  slot5: string;
 }
 
 export const DEFAULT_BINDINGS: KeyBindings = {
@@ -50,6 +51,7 @@ export const DEFAULT_BINDINGS: KeyBindings = {
   slot2: 'Digit2',
   slot3: 'Digit3',
   slot4: 'Digit4',
+  slot5: 'Digit5',
 };
 
 /** The binding actions in the order the settings panel lists them. */
@@ -71,6 +73,7 @@ export const BINDING_ACTIONS: { id: keyof KeyBindings; label: string }[] = [
   { id: 'slot2', label: 'Slot sihir 2' },
   { id: 'slot3', label: 'Slot sihir 3' },
   { id: 'slot4', label: 'Slot sihir 4' },
+  { id: 'slot5', label: 'Slot sihir 5' },
 ];
 
 const KEY_CODE = /^[A-Za-z][A-Za-z0-9]*$/;

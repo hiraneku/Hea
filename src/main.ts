@@ -370,7 +370,7 @@ function renderSpellSlots() {
     settings.bindings.slot2,
     settings.bindings.slot3,
     settings.bindings.slot4,
-    'Digit5',
+    settings.bindings.slot5,
   ];
   dock.innerHTML = settings.loadout
     .map((id, i) => {
