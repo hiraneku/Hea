@@ -17,6 +17,18 @@ const GROUND_MISS = { fire: 0.8, missile: 1, hammer: 3.2, vortex: 3.2, player: 0
 /** Broad-phase cell size for the collider grid: near the width of a voxel column run. */
 const OBSTACLE_CELL = 4;
 import { DestructibleVolume, TerrainDeformation, type Cell } from './destruction';
+
+interface FallingSection {
+  root: THREE.Group;
+  geometry: THREE.BoxGeometry;
+  delay: number;
+  age: number;
+  cellCount: number;
+  velocity: THREE.Vector3;
+  angular: THREE.Vector3;
+  minY: number;
+  landed: boolean;
+}
 import { seededRandom, firstSolidSpan, type Obstacle, type Point3 } from './math';
 import { gridCell, warpAxis } from './terrainGrid';
 import { concreteSurface, stoneSurface, triplanarMaterial } from './materials';
@@ -98,6 +110,7 @@ export class World {
    */
   private obstacleCells = new Map<number, Obstacle[]>();
   private obstacleQueryMark = 0;
+  private fallingSections: FallingSection[] = [];
   readonly sun: THREE.DirectionalLight;
   readonly terrain = new TerrainDeformation();
   private buildings: {
@@ -106,21 +119,6 @@ export class World {
     fragments?: THREE.InstancedMesh;
   }[] = [];
   private fixedObstacles: Obstacle[] = [];
-  /** Fight-made structures use the same destructible cells and collision rebuilding as city walls. */
-  private dynamicWalls = new Map<
-    number,
-    {
-      mesh: THREE.Mesh;
-      volume: DestructibleVolume;
-      fragments?: THREE.InstancedMesh;
-      fracture?: {
-        elapsed: number;
-        duration: number;
-        intact: THREE.MeshStandardMaterial;
-        chips: THREE.MeshStandardMaterial;
-      };
-    }
-  >();
   /** Parapets and floor bands, with the buildings they belong to and the pose of each piece: a
    *  broken host scales its pieces away, and an arena reset stamps them back. */
   private trimBatches: {
@@ -529,6 +527,12 @@ export class World {
   get buildingCount() {
     return this.buildings.length;
   }
+  get fallingSectionCount() {
+    return this.fallingSections.length;
+  }
+  get fallingCellCount() {
+    return this.fallingSections.reduce((sum, section) => sum + section.cellCount, 0);
+  }
   private updateContactShadows() {
     const original = [...this.buildings.map((b) => b.volume.bounds), ...this.fixedObstacles];
     original.forEach((obstacle, i) => {
@@ -614,19 +618,6 @@ export class World {
   get wallsBroken() {
     return this.buildings.filter((b) => b.volume.damaged).length;
   }
-  /** Cross-fade a spear into irregular stone chips rather than swapping to cubes in one frame. */
-  update(dt: number) {
-    for (const wall of this.dynamicWalls.values()) {
-      const fracture = wall.fracture;
-      if (!fracture) continue;
-      fracture.elapsed = Math.min(fracture.duration, fracture.elapsed + dt);
-      const t = fracture.elapsed / fracture.duration;
-      const eased = t * t * (3 - 2 * t);
-      fracture.intact.opacity = 1 - eased;
-      fracture.chips.opacity = eased;
-      if (t >= 1) wall.mesh.visible = false;
-    }
-  }
   /** Where the sun's shadow map is centred; call with the player every frame. */
   focusShadow(focus: THREE.Vector3) {
     const direction = new THREE.Vector3(56, 100, 35).normalize(),
@@ -669,67 +660,24 @@ export class World {
       : h11 * (u + v - 1) + h01 * (1 - u) + h10 * (1 - v);
   }
   reset() {
+    for (const section of this.fallingSections) {
+      this.scene.remove(section.root);
+      section.geometry.dispose();
+    }
+    this.fallingSections = [];
     for (const b of this.buildings) {
       b.volume.reset();
       b.mesh.visible = true;
       if (b.fragments) b.fragments.visible = false;
     }
-    for (const wall of this.dynamicWalls.values()) {
-      this.scene.remove(wall.mesh);
-      wall.mesh.geometry.dispose();
-      (wall.mesh.material as THREE.Material).dispose();
-      if (wall.fragments) {
-        this.scene.remove(wall.fragments);
-        wall.fragments.geometry.dispose();
-      }
-      wall.fracture?.chips.dispose();
-    }
-    this.dynamicWalls.clear();
     this.terrain.reset();
     this.updateTerrain();
-    this.rebuildColliders();
-  }
-  addDynamicWall(mesh: THREE.Mesh, volume: DestructibleVolume) {
-    this.dynamicWalls.set(volume.owner, { mesh, volume });
-    this.rebuildColliders();
-  }
-  hasDynamicWall(owner: number) {
-    return this.dynamicWalls.has(owner);
-  }
-  isDynamicWall(obstacle: Obstacle) {
-    return obstacle.owner !== undefined && this.dynamicWalls.has(obstacle.owner);
-  }
-  removeDynamicWall(owner: number) {
-    const wall = this.dynamicWalls.get(owner);
-    if (!wall) return;
-    this.dynamicWalls.delete(owner);
-    this.scene.remove(wall.mesh);
-    if (wall.fragments) {
-      this.scene.remove(wall.fragments);
-      wall.fragments.geometry.dispose();
-    }
-    wall.fracture?.chips.dispose();
-    this.rebuildColliders();
-  }
-  removeDynamicWalls(owners: number[]) {
-    for (const owner of owners) {
-      const wall = this.dynamicWalls.get(owner);
-      if (!wall) continue;
-      this.dynamicWalls.delete(owner);
-      this.scene.remove(wall.mesh);
-      if (wall.fragments) {
-        this.scene.remove(wall.fragments);
-        wall.fragments.geometry.dispose();
-      }
-      wall.fracture?.chips.dispose();
-    }
     this.rebuildColliders();
   }
   private rebuildColliders() {
     this.obstacles = [
       ...this.fixedObstacles,
       ...this.buildings.flatMap((b) => b.volume.colliders()),
-      ...[...this.dynamicWalls.values()].flatMap((wall) => wall.volume.colliders()),
     ];
     this.buildObstacleGrid();
     this.updateIntactBatches();
@@ -832,79 +780,201 @@ export class World {
   }
   damageWall(obstacle: Obstacle, at: THREE.Vector3, force: THREE.Vector3, radius = 2.05): boolean {
     if (obstacle.owner === undefined) return false;
-    const dynamic = obstacle.owner < 0 ? this.dynamicWalls.get(obstacle.owner) : undefined;
-    const wall = dynamic ?? this.buildings[obstacle.owner];
+    const wall = this.buildings[obstacle.owner];
     if (!wall) return false;
     const removed = wall.volume.breakAt(at, radius);
     if (!removed.length) return false;
     this.showDamage(wall, removed, at, force);
-    if (dynamic && wall.volume.aliveCount === 0) this.removeDynamicWall(obstacle.owner);
     return true;
   }
+  /**
+   * A Cleave cut removes a narrow voxel seam and hands the material on its upper side to a
+   * single falling assembly. The normal is perpendicular to the drawn stroke and its view
+   * plane; orienting it upward makes a near-horizontal cut shed the cap like the reference.
+   */
+  cleave(
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    view: THREE.Vector3,
+    source: THREE.Vector3,
+    reducedEffects = false,
+    reach = 78,
+  ): number {
+    const stroke = end.clone().sub(start),
+      length = stroke.length();
+    if (length < 0.2) return 0;
+    const along = stroke.normalize(),
+      normal = new THREE.Vector3().crossVectors(along, view).normalize();
+    if (normal.lengthSq() < 1e-6) normal.crossVectors(along, new THREE.Vector3(0, 0, 1)).normalize();
+    if (normal.y < 0) normal.negate();
+    const middle = start.clone().lerp(end, 0.5),
+      halfSpan = length * 0.5 + 1.1;
+    let cutCount = 0;
+
+    for (const building of this.buildings) {
+      const volume = building.volume;
+      if (volume.aliveCount === 0) continue;
+      const seam: Cell[] = [];
+      for (const cell of volume.cells) {
+        if (!cell.alive) continue;
+        const dx = cell.x - middle.x,
+          dy = cell.y - middle.y,
+          dz = cell.z - middle.z,
+          distance = dx * normal.x + dy * normal.y + dz * normal.z,
+          alongDistance = dx * along.x + dy * along.y + dz * along.z,
+          fromSource =
+            (cell.x - source.x) * view.x +
+            (cell.y - source.y) * view.y +
+            (cell.z - source.z) * view.z,
+          seamRadius = Math.max(cell.w, cell.h, cell.d) * 0.56;
+        if (
+          fromSource >= 0 &&
+          fromSource <= reach &&
+          Math.abs(distance) <= seamRadius &&
+          Math.abs(alongDistance) <= halfSpan
+        )
+          seam.push(cell);
+      }
+      if (seam.length === 0) continue;
+
+      const falling = volume.cells.filter(
+        (cell) =>
+          cell.alive &&
+          (cell.x - middle.x) * normal.x +
+            (cell.y - middle.y) * normal.y +
+            (cell.z - middle.z) * normal.z >
+            Math.max(cell.w, cell.h, cell.d) * 0.56,
+      );
+      const removed = [...seam, ...falling];
+      for (const cell of removed) cell.alive = false;
+      volume.damaged = true;
+      cutCount += seam.length;
+      this.refreshFragments(building);
+
+      if (falling.length > 0) {
+        let centerX = 0,
+          centerY = 0,
+          centerZ = 0;
+        for (const cell of falling) {
+          centerX += cell.x;
+          centerY += cell.y;
+          centerZ += cell.z;
+        }
+        const center = new THREE.Vector3(
+          centerX / falling.length,
+          centerY / falling.length,
+          centerZ / falling.length,
+        );
+        const root = new THREE.Group(),
+          geometry = new THREE.BoxGeometry(1, 1, 1),
+          mesh = new THREE.InstancedMesh(geometry, building.mesh.material, falling.length),
+          stamp = new THREE.Object3D();
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.frustumCulled = false;
+        let minY = Infinity;
+        falling.forEach((cell, index) => {
+          stamp.position.set(cell.x - center.x, cell.y - center.y, cell.z - center.z);
+          stamp.rotation.set(0, 0, 0);
+          stamp.scale.set(cell.w, cell.h, cell.d);
+          stamp.updateMatrix();
+          mesh.setMatrixAt(index, stamp.matrix);
+          minY = Math.min(minY, cell.y - cell.h * 0.5 - center.y);
+        });
+        mesh.instanceMatrix.needsUpdate = true;
+        root.position.copy(center);
+        root.add(mesh);
+        this.scene.add(root);
+        this.fallingSections.push({
+          root,
+          geometry,
+          delay: 0.34,
+          age: 0,
+          cellCount: falling.length,
+          velocity: normal.clone().multiplyScalar(0.35),
+          angular: new THREE.Vector3(normal.z * 0.42, 0.08, -normal.x * 0.42),
+          minY,
+          landed: false,
+        });
+      }
+
+      const impact = middle.clone().addScaledVector(normal, 0.15);
+      this.fx.debris(
+        impact,
+        reducedEffects ? 7 : Math.min(24, 7 + seam.length),
+        6.5,
+        2.2,
+        normal,
+      );
+      this.fx.dust(impact, reducedEffects ? 8 : 18, 2.4, normal.clone().multiplyScalar(2));
+    }
+    if (cutCount > 0) this.rebuildColliders();
+    return cutCount;
+  }
+  /** Advance detached sections in world time; they stay put during Cleave's time-stop. */
+  update(dt: number) {
+    if (dt <= 0) return;
+    for (let index = this.fallingSections.length - 1; index >= 0; index--) {
+      const section = this.fallingSections[index];
+      section.age += dt;
+      if (section.age > 20) {
+        this.scene.remove(section.root);
+        section.geometry.dispose();
+        this.fallingSections.splice(index, 1);
+        continue;
+      }
+      if (section.landed) continue;
+      section.delay = Math.max(0, section.delay - dt);
+      if (section.delay > 0) continue;
+      section.velocity.y -= 28 * dt;
+      section.root.position.addScaledVector(section.velocity, dt);
+      section.root.rotation.x += section.angular.x * dt;
+      section.root.rotation.y += section.angular.y * dt;
+      section.root.rotation.z += section.angular.z * dt;
+      const floor = this.surfaceHeight(section.root.position.x, section.root.position.z);
+      if (section.root.position.y + section.minY <= floor) {
+        section.root.position.y = floor - section.minY;
+        section.velocity.set(0, 0, 0);
+        section.angular.set(0, 0, 0);
+        section.landed = true;
+        this.fx.dust(section.root.position.clone().add(new THREE.Vector3(0, 0.4, 0)), 16, 2.6);
+      }
+    }
+  }
+  private refreshFragments(building: {
+    mesh: THREE.Mesh;
+    volume: DestructibleVolume;
+    fragments?: THREE.InstancedMesh;
+  }) {
+    building.mesh.visible = false;
+    if (!building.fragments) {
+      building.fragments = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        building.mesh.material,
+        building.volume.cells.length,
+      );
+      building.fragments.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      building.fragments.castShadow = true;
+      building.fragments.receiveShadow = true;
+      building.fragments.frustumCulled = false;
+      this.scene.add(building.fragments);
+    }
+    building.fragments.visible = true;
+    building.volume.cells.forEach((cell, index) => {
+      this.fragmentStamp.position.set(cell.x, cell.y, cell.z);
+      this.fragmentStamp.rotation.set(0, 0, 0);
+      this.fragmentStamp.scale.set(cell.alive ? cell.w : 0, cell.alive ? cell.h : 0, cell.alive ? cell.d : 0);
+      this.fragmentStamp.updateMatrix();
+      building.fragments!.setMatrixAt(index, this.fragmentStamp.matrix);
+    });
+    building.fragments.instanceMatrix.needsUpdate = true;
+  }
   private showDamage(
-    b: {
-      mesh: THREE.Mesh;
-      volume: DestructibleVolume;
-      fragments?: THREE.InstancedMesh;
-      fracture?: {
-        elapsed: number;
-        duration: number;
-        intact: THREE.MeshStandardMaterial;
-        chips: THREE.MeshStandardMaterial;
-      };
-    },
+    b: { mesh: THREE.Mesh; volume: DestructibleVolume; fragments?: THREE.InstancedMesh },
     removed: Cell[],
     at: THREE.Vector3,
     force: THREE.Vector3,
   ) {
-    const isSpear = b.mesh.name.startsWith('stone-spear-');
-    if (isSpear && !b.fracture) {
-      const intact = b.mesh.material as THREE.MeshStandardMaterial;
-      intact.transparent = true;
-      intact.depthWrite = false;
-      intact.needsUpdate = true;
-      const chips = intact.clone();
-      chips.transparent = true;
-      chips.opacity = 0;
-      chips.depthWrite = false;
-      chips.vertexColors = false;
-      chips.needsUpdate = true;
-      b.fracture = { elapsed: 0, duration: 0.2, intact, chips };
-    }
-    if (!isSpear) b.mesh.visible = false;
-    if (!b.fragments) {
-      const geometry = isSpear
-        ? new THREE.DodecahedronGeometry(1, 0)
-        : new THREE.BoxGeometry(1, 1, 1);
-      b.fragments = new THREE.InstancedMesh(
-        geometry,
-        b.fracture?.chips ?? b.mesh.material,
-        b.volume.cells.length,
-      );
-      b.fragments.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      b.fragments.castShadow = true;
-      b.fragments.receiveShadow = true;
-      b.fragments.frustumCulled = false;
-      this.scene.add(b.fragments);
-    }
-    b.fragments.visible = true;
-    b.volume.cells.forEach((cell, i) => {
-      this.fragmentStamp.position.set(cell.x, cell.y, cell.z);
-      this.fragmentStamp.rotation.set(
-        isSpear ? cell.iy * 0.73 + cell.iz * 0.31 : 0,
-        isSpear ? cell.ix * 0.49 + cell.iy * 0.27 : 0,
-        isSpear ? cell.iz * 0.67 + cell.ix * 0.19 : 0,
-      );
-      const chipScale = isSpear ? 0.62 : 1;
-      this.fragmentStamp.scale.set(
-        cell.alive ? cell.w * chipScale : 0,
-        cell.alive ? cell.h * chipScale : 0,
-        cell.alive ? cell.d * chipScale : 0,
-      );
-      this.fragmentStamp.updateMatrix();
-      b.fragments!.setMatrixAt(i, this.fragmentStamp.matrix);
-    });
-    b.fragments.instanceMatrix.needsUpdate = true;
+    this.refreshFragments(b);
     removed
       .slice(0, 28)
       .forEach((c) => this.fx.debris(new THREE.Vector3(c.x, c.y, c.z), 1, 7, 3.2, force));

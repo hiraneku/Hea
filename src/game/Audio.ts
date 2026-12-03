@@ -479,6 +479,11 @@ export class AudioEngine {
       this.sample('nova-blast', 0.45);
       this.sample('sub-boom', 0.4);
     }
+    if (spell === 4) {
+      this.tone(760, 110, 0.22, 0.28, 'sawtooth');
+      this.tone(180, 54, 0.32, 0.18, 'triangle', 0.025);
+      this.air(0.3, 4200, 0.3);
+    }
   }
   /** FALL gathering: a descending pressure that rises in pitch as the column locks on. */
   fallCharge(at?: SoundPoint) {

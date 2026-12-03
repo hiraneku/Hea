@@ -30,7 +30,6 @@ export interface KeyBindings {
   slot2: string;
   slot3: string;
   slot4: string;
-  slot5: string;
 }
 
 export const DEFAULT_BINDINGS: KeyBindings = {
@@ -51,7 +50,6 @@ export const DEFAULT_BINDINGS: KeyBindings = {
   slot2: 'Digit2',
   slot3: 'Digit3',
   slot4: 'Digit4',
-  slot5: 'Digit5',
 };
 
 /** The binding actions in the order the settings panel lists them. */
@@ -73,7 +71,6 @@ export const BINDING_ACTIONS: { id: keyof KeyBindings; label: string }[] = [
   { id: 'slot2', label: 'Slot sihir 2' },
   { id: 'slot3', label: 'Slot sihir 3' },
   { id: 'slot4', label: 'Slot sihir 4' },
-  { id: 'slot5', label: 'Slot sihir 5' },
 ];
 
 const KEY_CODE = /^[A-Za-z][A-Za-z0-9]*$/;
@@ -133,7 +130,7 @@ export interface Settings {
   hudScale: number;
   /** Remappable keyboard actions. */
   bindings: KeyBindings;
-  /** The spell loadout: which spell sits in each of the five slots (spell ids, no repeats). */
+  /** The spell loadout: which spell sits in each active slot (spell ids, no repeats). */
   loadout: SpellId[];
   /** Spells that have been equipped at least once; the rest wear a BARU badge in the Grimoire. */
   equipped: SpellId[];
@@ -170,7 +167,7 @@ export const DEFAULT_SETTINGS: Settings = {
 /** The range the HUD scale slider covers (also the clamp applied to stored values). */
 export const HUD_SCALE_RANGE = { min: 0.85, max: 1.3 } as const;
 
-export type SpellSchool = 'Api' | 'Cahaya' | 'Gravitasi' | 'Batu';
+export type SpellSchool = 'Api' | 'Cahaya' | 'Gravitasi';
 export type SpellCast = 'Ketuk' | 'Tahan' | 'Ketuk / tahan';
 
 export const SPELLS: readonly {
@@ -238,27 +235,27 @@ export const SPELLS: readonly {
       'Tahan: kolom gravitasi mengunci boss, menghantamnya ke tanah dan menahannya di sana — ia tidak bisa lolos. Tekanan tersimpan meledak saat dilepas; tanah retak dan amblas selama ia tertahan.',
   },
   {
-    name: 'BATU',
-    subtitle: 'Duri batu miring · Battle Mode',
-    color: '#c5a477',
-    cost: 16,
-    cooldown: 1.1,
-    damage: 27,
-    school: 'Batu',
-    cast: 'Ketuk',
-    control: 2,
+    name: 'CLEAVE',
+    subtitle: 'Tebasan pembelah',
+    color: '#ffe29a',
+    cost: 24,
+    cooldown: 2.4,
+    damage: 0,
+    school: 'Cahaya',
+    cast: 'Tahan',
+    control: 5,
     description:
-      'Serangan dasar: satu duri batu raksasa yang miring tumbuh dari dekat pemain ke arah bidikan, dengan jangkauan menengah-jauh. Duri menjadi penghalang solid dan hancur bertahap seperti dinding arena; ia menetap sampai hancur atau battle boss berakhir. Ultimate (55 energi, 8,5 detik): Battle Mode memanggil sepasang tinju batu.',
+      'Tahan untuk menghentikan waktu dan menyapu garis bidik, lalu lepaskan untuk membelah bangunan arena. Potongan besar tertahan sesaat sebelum jatuh dan menimbulkan debu.',
   },
 ];
 
-/** The default loadout and the most spells the five slots can hold. */
-export const MAX_SLOTS = 5;
+/** Five spells currently available to the loadout and dock. */
+export const MAX_SLOTS = Math.min(5, SPELLS.length);
 
 /**
  * A stored loadout, made safe: unknown ids and repeats are dropped, then any spell never
- * placed fills the remaining slots in registry order, so the dock always shows five
- * working slots and no spell is ever stranded outside it while the library is small.
+ * placed fills the remaining slots in registry order, so the dock shows every available
+ * spell and no spell is ever stranded outside it while the library is small.
  */
 export function normalizeLoadout(raw: unknown): SpellId[] {
   const source = Array.isArray(raw) ? raw : [];
@@ -320,7 +317,7 @@ export interface Snapshot {
   };
   dash: number;
   spell: SpellId;
-  /** Which of the five loadout slots is selected (the spell above is what sits in it). */
+  /** Which of the four loadout slots is selected (the spell above is what sits in it). */
   slot: number;
   /** The loadout in slot order, for dressing the dock. */
   loadout: SpellId[];
@@ -330,9 +327,6 @@ export interface Snapshot {
   charge: number;
   charged: boolean;
   cooldowns: number[];
-  earthBattleActive: boolean;
-  /** Fraction of the earth ultimate cooldown remaining (1 = just used, 0 = ready). */
-  earthUltimateCooldown: number;
   damageDealt: number;
   impacts: number;
   wallsBroken: number;

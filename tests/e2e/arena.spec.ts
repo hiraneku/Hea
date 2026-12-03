@@ -2198,7 +2198,7 @@ test('summon: FALL takes the constructs too, not just their master', async ({ pa
   await page.mouse.up();
 });
 
-test('grimoire: spells can be rearranged across the five slots and lose their BARU badge', async ({
+test('grimoire: five spells can be rearranged and lose their BARU badge', async ({
   page,
 }) => {
   await load(page);
@@ -2206,6 +2206,9 @@ test('grimoire: spells can be rearranged across the five slots and lose their BA
   await step(page, 0.2);
   await page.locator('#settings-button').click();
   await expect(page.locator('.grim-card')).toHaveCount(5);
+  await expect(page.locator('.spell-slot')).toHaveCount(5);
+  await expect(page.locator('#earth-battle-toggle')).toHaveCount(0);
+  await expect(page.locator('[data-grim-spell="4"]')).toHaveCount(1);
   // FALL has never been equipped: it wears the badge until it is placed in a slot.
   const fallCard = page.locator('[data-grim-spell="3"]');
   await expect(fallCard.locator('.grim-new')).toHaveText('BARU');
@@ -2258,7 +2261,46 @@ test('arena loads the white rigged gameplay avatar and drives its flight pose', 
   expect(errors).toEqual([]);
 });
 
+test('Cleave draws during a real-time world freeze, then splits and drops arena masonry', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'desktop');
+  await load(page);
+  await scenario(page, 'cleave');
+  await page.evaluate(() => {
+    const h = window.__HEA_DEBUG__.harness!;
+    const wall = window.__HEA_DEBUG__
+      .diagnostics()
+      .walls.find((candidate) => candidate.maxX > 80 && candidate.maxX < 240);
+    if (!wall) throw new Error('Cleave test needs a nearby destructible arena monolith');
+    const z = (wall.minZ + wall.maxZ) / 2;
+    h.place([wall.minX - 10, 32, z], [0, 5, 0]);
+    h.face(-Math.PI / 2, 0);
+  });
+  const box = (await page.locator('#arena').boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await step(page, 0.12);
+  const beforeSweep = await state(page);
+  expect(beforeSweep.spell).toBe(4);
+  expect((await page.evaluate(() => window.__HEA_DEBUG__.diagnostics())).cleave.active).toBe(true);
+  await page.mouse.move(box.x + box.width * 0.7, box.y + box.height / 2, { steps: 8 });
+  await step(page, 0.12);
+  expect((await page.evaluate(() => window.__HEA_DEBUG__.diagnostics())).cleave.points).toBeGreaterThan(1);
+  expect((await state(page)).elapsed).toBe(beforeSweep.elapsed);
+  await page.mouse.up();
+  await step(page, 0.05);
+  expect((await page.evaluate(() => window.__HEA_DEBUG__.diagnostics())).cleaveAfterglow).toBeGreaterThan(0);
+  await step(page, 0.8);
+  const aftermath = await page.evaluate(() => window.__HEA_DEBUG__.diagnostics());
+  expect(aftermath.cleave.active).toBe(false);
+  expect(aftermath.arena.broken).toBeGreaterThan(0);
+  expect(aftermath.arena.fallingSections).toBeGreaterThan(0);
+  expect(aftermath.arena.fallingCells).toBeGreaterThan(1000);
+});
+
 test('camera leads the head before the body and pace has three tiers in the arena', async ({
+
   page,
 }) => {
   await load(page);

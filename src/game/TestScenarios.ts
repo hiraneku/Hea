@@ -1,5 +1,6 @@
 import type { ProjectileKind } from './combat';
 import { beside } from './layout';
+import type { SpellId } from './types';
 
 export interface ScenarioShot {
   /** World position, or chest-relative (player + 0.9 m up) when `relative` is set. */
@@ -19,7 +20,7 @@ export interface Scenario {
   aegis?: boolean;
   /** Walk mode instead of flight. */
   flight?: boolean;
-  spell?: 0 | 1 | 2;
+  spell?: SpellId;
   lockOn?: boolean;
   /** The boss holds still unless told to act (default true); live boss otherwise. */
   idleBoss?: boolean;
@@ -47,6 +48,7 @@ const fire = (
 
 export const SCENARIOS: Record<string, Scenario> = {
   flight: { orient: [0, 0] },
+  cleave: { player: [0, 1.8, 24], spell: 4, orient: [0, 0] },
   walk: { player: [0, 0, 24], flight: false, orient: [0, 0] },
   shield: {
     incoming: [

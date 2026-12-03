@@ -59,26 +59,31 @@ describe('FALL pressure', () => {
     expect(director.stage).toBe('recover');
   });
 
-  it('keeps FALL as a held gravity control and registers BATU as a basic spike attack', () => {
-    expect(SPELLS[3].name).toBe('FALL');
+  it('keeps FALL fourth and adds Cleave as a fifth, separate spell', () => {
+    expect(SPELLS).toHaveLength(5);
+    expect(SPELLS.slice(0, 4).map((spell) => spell.name)).toEqual([
+      'BARA',
+      'PRISMA',
+      'NOVA',
+      'FALL',
+    ]);
     expect(SPELLS[3].school).toBe('Gravitasi');
     expect(SPELLS[3].cast).toBe('Tahan');
     expect(SPELLS[3].cooldown).toBe(FALL.cooldown);
-    expect(SPELLS[4].name).toBe('BATU');
-    expect(SPELLS[4].school).toBe('Batu');
-    expect(SPELLS[4].cast).toBe('Ketuk');
-    expect(SPELLS[4].damage).toBeGreaterThan(0);
+    expect(SPELLS[4].name).toBe('CLEAVE');
+    expect(SPELLS[4].cast).toBe('Tahan');
+    expect(SPELLS[4].cost).toBeGreaterThan(0);
   });
 });
 
 describe('spell loadout', () => {
-  it('defaults to the five spells in registry order', () => {
+  it('defaults to all five spells in registry order', () => {
     expect(normalizeLoadout(undefined)).toEqual([0, 1, 2, 3, 4]);
     expect(normalizeLoadout('junk')).toEqual([0, 1, 2, 3, 4]);
   });
 
   it('keeps a stored order and drops repeats and unknown ids', () => {
-    expect(normalizeLoadout([4, 3, 0, 0, 9, 1])).toEqual([4, 3, 0, 1, 2]);
+    expect(normalizeLoadout([3, 2, 0, 0, 9, 1])).toEqual([3, 2, 0, 1, 4]);
   });
 
   it('fills empty slots in registry order and never exceeds five', () => {

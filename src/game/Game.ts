@@ -87,8 +87,6 @@ import {
 import { ARENA, BOSS, FLIGHT, GROUND, HEAVY } from './config';
 import { flightWish, advanceFlight, dashBoost } from './flight';
 import { Ragdoll, type RagdollSurface } from './Ragdoll';
-import { EarthFists } from './EarthFists';
-import { StoneSpikes, type SpikeLine } from './StoneSpikes';
 import type { FiringLane } from './AttackSight';
 import {
   AirDash,
@@ -107,13 +105,24 @@ interface Well {
   spin: number;
   detonated: boolean;
 }
+interface CleaveDraw {
+  age: number;
+  origin: THREE.Vector3;
+  planePoint: THREE.Vector3;
+  planeNormal: THREE.Vector3;
+  view: THREE.Vector3;
+  points: THREE.Vector3[];
+  guide: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+}
+interface CleaveAfterglow {
+  guide: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  remaining: number;
+  life: number;
+}
 const START = new THREE.Vector3(0, 1.8, 24);
 const UP = new THREE.Vector3(0, 1, 0);
 /** Reach (m) of the solar sphere's blast when it bursts against the world. */
 const HAMMER_SPLASH = 3.6;
-const EARTH_ULTIMATE_COST = 55;
-const EARTH_ULTIMATE_COOLDOWN = 18;
-const EARTH_ULTIMATE_DURATION = 8.5;
 /** Height of the ragdoll's pelvis above the physics root (the lying body's thickness). */
 const RAGDOLL_ROOT = 0.3;
 const direction = new THREE.Vector3();
@@ -125,8 +134,6 @@ export class Game {
   readonly controls: Controls;
   readonly audio: AudioEngine;
   private world: World;
-  private earthFists!: EarthFists;
-  private stoneSpikes!: StoneSpikes;
   private fx: Effects;
   private boss: Boss;
   private aegis = new AutoShield();
@@ -219,6 +226,10 @@ export class Game {
   private novaChargedCasts = 0;
   private novaChimed = false;
   private chargeSigil?: THREE.Group;
+  /** Cleave's held, time-stopped gesture and the luminous blade line being drawn. */
+  private cleaveDraw: CleaveDraw | null = null;
+  private cleaveAfterglow: CleaveAfterglow | null = null;
+  private cleaveRequiresRelease = false;
   /** Prisma: the circles, beams and standing lances, and the hold that raises them. */
   private prisma!: PrismaSystem;
   private enemies: Enemy[] = [];
@@ -267,8 +278,6 @@ export class Game {
     return this.settings.loadout[this.slot] ?? 0;
   }
   private cooldowns = Array(SPELLS.length).fill(0) as number[];
-  private earthUltimateCooldown = 0;
-  private earthBattleTimer = 0;
   private lockedOn = false;
   private damageDealt = 0;
   private impacts = 0;
@@ -351,33 +360,6 @@ export class Game {
     this.fx.eye = this.camera;
     this.projectileSystem = new ProjectileSystem(this.scene, this.fx.sigilMap);
     this.world = new World(this.scene, this.fx);
-    this.earthFists = new EarthFists(this.scene);
-    this.stoneSpikes = new StoneSpikes(
-      this.scene,
-      {
-        groundAt: (x, z) => this.world.surfaceHeight(x, z),
-        candidates: (start, end, padding) => this.world.segmentCandidates(start, end, padding),
-        addWall: (mesh, volume) => this.world.addDynamicWall(mesh, volume),
-        removeWalls: (owners) => this.world.removeDynamicWalls(owners),
-        hasWall: (owner) => this.world.hasDynamicWall(owner),
-        onEmerge: ({ base, tip, radius }, line: SpikeLine) => {
-          if (line.hasStruckBoss || !this.boss?.alive) return;
-          const boss = this.boss.position;
-          const axis = tip.clone().sub(base);
-          const along = clamp(boss.clone().sub(base).dot(axis) / axis.lengthSq(), 0, 1);
-          const closest = base.addScaledVector(axis, along);
-          if (boss.distanceTo(closest) > BOSS.radius + radius * (1 - 0.82 * along)) return;
-          line.hasStruckBoss = true;
-          const strike = boss.clone().sub(this.player).normalize();
-          this.damageBoss(SPELLS[4].damage, strike.clone().multiplyScalar(3.5), {
-            spell: 4,
-            at: boss.clone(),
-            along: strike,
-          });
-        },
-      },
-      this.fx,
-    );
     this.fx.setGroundSampler((x, z) => this.world.surfaceHeight(x, z));
     this.boss = new Boss(this.scene, this.fx);
     this.enemyHost = {
@@ -533,25 +515,6 @@ export class Game {
     this.renderer.setAnimationLoop((timestamp) => this.tick(timestamp));
   }
 
-  get earthBattleActive() {
-    return this.earthFists.active;
-  }
-  activateEarthBattle() {
-    if (
-      this.mode !== 'playing' ||
-      this.spell !== 4 ||
-      this.earthFists.active ||
-      this.earthUltimateCooldown > 0 ||
-      this.energy < EARTH_ULTIMATE_COST
-    )
-      return false;
-    this.energy -= EARTH_ULTIMATE_COST;
-    this.earthUltimateCooldown = EARTH_ULTIMATE_COOLDOWN;
-    this.earthBattleTimer = EARTH_ULTIMATE_DURATION;
-    this.earthFists.setActive(true);
-    this.audio.cast(4);
-    return true;
-  }
   private setFlight(enabled: boolean) {
     if (this.flightEnabled === enabled) return;
     this.flightEnabled = enabled;
@@ -611,8 +574,6 @@ export class Game {
       cooldowns: this.cooldowns.map((c, i) =>
         SPELLS[i].cooldown > 0 ? clamp(c / SPELLS[i].cooldown, 0, 1) : 0,
       ),
-      earthBattleActive: this.earthFists.active,
-      earthUltimateCooldown: clamp(this.earthUltimateCooldown / EARTH_ULTIMATE_COOLDOWN, 0, 1),
       damageDealt: this.damageDealt,
       impacts: this.impacts,
       wallsBroken: this.world.wallsBroken,
@@ -709,6 +670,10 @@ export class Game {
         holding: this.novaHolding,
         chargedCasts: this.novaChargedCasts,
       },
+      cleave: this.cleaveDraw
+        ? { active: true, age: this.cleaveDraw.age, points: this.cleaveDraw.points.length }
+        : { active: false, age: 0, points: 0 },
+      cleaveAfterglow: this.cleaveAfterglow?.remaining ?? 0,
       prisma: {
         circles: this.prisma.circles.map((c) => ({
           position: c.position.toArray(),
@@ -823,7 +788,13 @@ export class Game {
       fireOrigins: this.boss.gateHistory,
       pendingFire: this.pendingFire.length,
       contacts: this.contacts,
-      arena: { size: ARENA.halfSize * 2, buildings: this.world.buildingCount },
+      arena: {
+        size: ARENA.halfSize * 2,
+        buildings: this.world.buildingCount,
+        broken: this.world.wallsBroken,
+        fallingSections: this.world.fallingSectionCount,
+        fallingCells: this.world.fallingCellCount,
+      },
       bossCount: this.scene.children.filter((o) => o.name === 'sole-boss').length,
       bossPosition: this.boss.position.toArray(),
       bossVisible: this.boss.group.visible,
@@ -855,19 +826,17 @@ export class Game {
         (o) => o.userData.projectile && !this.projectiles.some((p) => p.mesh === o),
       ).length,
       colliders: this.world.obstacles.length,
-      stoneSpikes: this.stoneSpikes.diagnostics,
       enemies: this.enemies.length,
       lastImpact: this.lastImpact,
     };
   }
   private resetDuel() {
+    this.cancelCleave();
+    this.clearCleaveAfterglow();
+    this.cleaveRequiresRelease = false;
     this.clearProjectiles();
     this.clearEnemies();
     this.fx.clear();
-    this.earthFists.reset();
-    this.stoneSpikes.reset();
-    this.earthBattleTimer = 0;
-    this.earthUltimateCooldown = 0;
     this.cooldowns = Array(SPELLS.length).fill(0) as number[];
     this.world.reset();
     this.boss.reset();
@@ -986,7 +955,7 @@ export class Game {
     if (this.returnMode === 'playing' && !this.outcome) this.controls.requestLock();
   }
   selectSpell(slot: number) {
-    if (slot < 0 || slot >= MAX_SLOTS) return;
+    if (this.cleaveDraw || slot < 0 || slot >= MAX_SLOTS) return;
     if (slot !== this.slot) {
       this.novaHold = 0;
       this.novaHolding = false;
@@ -1046,7 +1015,10 @@ export class Game {
   }
 
   private changeMode(mode: Mode) {
-    if (mode === 'victory' || mode === 'gameover') this.stoneSpikes.reset();
+    if (mode !== 'playing') {
+      this.cancelCleave();
+      this.clearCleaveAfterglow();
+    }
     this.mode = mode;
     this.modeTime = 0;
     this.renderNeeded = true;
@@ -1147,6 +1119,11 @@ export class Game {
   }
   private simulate(realDt: number) {
     if (['paused', 'gameover', 'victory'].includes(this.mode)) return;
+    if (this.cleaveDraw) {
+      this.updateCleave(realDt);
+      return;
+    }
+    this.updateCleaveAfterglow(realDt);
     if (this.controls.shieldRequested) {
       this.controls.shieldRequested = false;
       this.aegis.toggle();
@@ -1189,8 +1166,6 @@ export class Game {
       this.impactGate.boss = Math.max(0, this.impactGate.boss - dt);
       this.previousPlayer.copy(this.player);
       this.updatePlayer(dt, this.mode !== 'playing');
-      this.world.update(dt);
-      this.stoneSpikes.update(dt);
       if (this.hitPause.remaining === 0) this.prisma.update(dt);
       if (this.hitPause.remaining === 0)
         this.fallSystem.update(
@@ -1217,6 +1192,7 @@ export class Game {
       }
       if (this.mode !== 'playing') this.showcaseCamera(dt);
       this.presentActors(this.hitPause.remaining > 0 ? 0 : dt);
+      this.world.update(this.hitPause.remaining > 0 ? 0 : dt);
       this.noteAirRecoveries();
       this.fx.update(this.hitPause.remaining > 0 ? 0 : dt);
       if (this.outcome) {
@@ -1236,11 +1212,6 @@ export class Game {
     this.dashCooldown = Math.max(0, this.dashCooldown - dt);
 
     this.cooldowns = this.cooldowns.map((c) => Math.max(0, c - dt));
-    this.earthUltimateCooldown = Math.max(0, this.earthUltimateCooldown - dt);
-    if (this.earthBattleTimer > 0) {
-      this.earthBattleTimer = Math.max(0, this.earthBattleTimer - dt);
-      if (this.earthBattleTimer === 0) this.earthFists.setActive(false);
-    }
     if (this.fallPhase === 'idle') this.energy = Math.min(100, this.energy + dt * 12);
     else if (this.fallPhase === 'build') this.energy = Math.min(100, this.energy + dt * 6);
     if (this.damageTimer > 9 && !this.outcome) this.health = Math.min(100, this.health + dt * 3);
@@ -1480,6 +1451,12 @@ export class Game {
           }
         } else if (this.spell === 3) {
           this.updateFallCast(dt, may);
+        } else if (this.spell === 4) {
+          if (!this.controls.shooting) this.cleaveRequiresRelease = false;
+          if (this.controls.shotRequested) {
+            this.controls.shotRequested = false;
+            if (may && !this.cleaveRequiresRelease) this.beginCleave();
+          }
         } else if (this.spell === 1) {
           // Prisma: a tap raises a circle that fires on its own; the button held past a
           // short threshold raises the large circle, which charges and fires on release.
@@ -1805,20 +1782,6 @@ export class Game {
       restingPivot * (1 - this.playerTumble.weight) +
       (supportHeight(this.avatar.quaternion, new THREE.Vector3(0.325, 0.65, 0.325)) + 0.025) *
         this.playerTumble.weight;
-    this.earthFists.update(
-      dt,
-      this.avatar.position,
-      this.yaw,
-      (x, z) =>
-        groundHeight(
-          x,
-          z,
-          this.player.y + 2.5,
-          this.world.obstaclesNear(x, z, 1.4),
-          this.world.surfaceHeight(x, z),
-        ),
-      this.time,
-    );
     if (this.ragdoll.active) {
       // The jointed body rides the physics root while the tumble lasts, then gathers itself
       // into the avatar's standing pose as the tumble recovers and hands back to the box.
@@ -2573,7 +2536,159 @@ export class Game {
       this.fx.burst(hand, '#fff6dc', 14, 1.2, 0.3, 1);
     }
   }
+  private beginCleave() {
+    const spell = SPELLS[4];
+    if (this.cooldowns[4] > 0 || this.energy < spell.cost) {
+      this.emit({ type: 'dry', spell: 4 });
+      return;
+    }
+    this.energy -= spell.cost;
+    this.cooldowns[4] = spell.cooldown;
+    this.audio.cast(4);
+    this.controls.shotRequested = false;
+
+    const origin = this.camera.position.clone(),
+      view = this.camera.getWorldDirection(new THREE.Vector3()).normalize(),
+      aimEnd = origin.clone().addScaledVector(view, 28),
+      obstruction = this.trace(origin, aimEnd, false),
+      distance = obstruction ? Math.max(7, obstruction.t * 28) : 22,
+      planePoint = origin.clone().addScaledVector(view, distance),
+      geometry = new THREE.BufferGeometry().setFromPoints([planePoint]),
+      material = new THREE.LineBasicMaterial({
+        color: '#fff0c5',
+        transparent: true,
+        opacity: 0.96,
+        depthTest: false,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+      guide = new THREE.Line(geometry, material);
+    guide.renderOrder = 20;
+    this.scene.add(guide);
+    this.cleaveDraw = {
+      age: 0,
+      origin: origin.clone(),
+      planePoint,
+      planeNormal: view.clone(),
+      view: view.clone(),
+      points: [planePoint.clone()],
+      guide,
+    };
+  }
+  private cleavePlanePoint(state: CleaveDraw): THREE.Vector3 | null {
+    const rayOrigin = this.camera.position,
+      rayDirection = this.camera.getWorldDirection(new THREE.Vector3()),
+      denominator = rayDirection.dot(state.planeNormal);
+    if (Math.abs(denominator) < 1e-4) return null;
+    const distance = state.planePoint.clone().sub(rayOrigin).dot(state.planeNormal) / denominator;
+    return distance > 0 ? rayOrigin.clone().addScaledVector(rayDirection, distance) : null;
+  }
+  private updateCleave(realDt: number) {
+    const state = this.cleaveDraw;
+    if (!state) return;
+    state.age += realDt;
+    const look = this.controls.look();
+    if (look.x || look.y) {
+      const lookScale = this.settings.sensitivity * 0.0021;
+      this.yaw -= look.x * lookScale;
+      this.pitch = clamp(this.pitch - look.y * lookScale, -1.25, 1.35);
+      this.lockedOn = false;
+      this.lockLookX = this.lockLookY = 0;
+      this.updateCamera(0, false, realDt);
+      // The camera rig deliberately keeps its pose during a hit-freeze; Cleave is the one
+      // exception, letting the view itself trace a stroke while the world stays still.
+      this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+      this.camera.updateMatrixWorld();
+      const point = this.cleavePlanePoint(state),
+        last = state.points.at(-1);
+      if (point && last && point.distanceToSquared(last) > 0.018) {
+        state.points.push(point);
+        if (state.points.length > 100) state.points.splice(1, state.points.length - 100);
+        this.drawCleaveGuide(state);
+      }
+    } else this.updateCamera(0, false, realDt);
+
+    if (!this.controls.shooting || state.age >= 1.35) {
+      this.cleaveRequiresRelease = this.controls.shooting;
+      this.releaseCleave(state);
+    }
+  }
+  private drawCleaveGuide(state: CleaveDraw) {
+    state.guide.geometry.dispose();
+    state.guide.geometry = new THREE.BufferGeometry().setFromPoints(state.points);
+  }
+  private releaseCleave(state: CleaveDraw) {
+    if (this.cleaveDraw !== state) return;
+    this.cleaveDraw = null;
+    this.clearCleaveAfterglow();
+
+    const view = state.view,
+      right = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize(),
+      start = state.points[0]?.clone() ?? state.planePoint.clone().addScaledVector(right, -5),
+      last = state.points.at(-1)?.clone() ?? state.planePoint.clone(),
+      stroke = last.clone().sub(start);
+    if (stroke.length() < 2.5) {
+      start.copy(state.planePoint).addScaledVector(right, -5.5);
+      last.copy(state.planePoint).addScaledVector(right, 5.5);
+      stroke.copy(last).sub(start);
+    }
+    state.guide.geometry.dispose();
+    state.guide.geometry = new THREE.BufferGeometry().setFromPoints([start, last]);
+    this.scene.add(state.guide);
+    this.cleaveAfterglow = { guide: state.guide, remaining: 0.42, life: 0.42 };
+    const middle = start.clone().lerp(last, 0.5),
+      cuts = this.world.cleave(
+        start,
+        last,
+        view,
+        state.origin,
+        this.settings.reducedEffects,
+      );
+    this.fx.beam(start, last, '#ffe3a0', this.settings.reducedEffects ? 0.1 : 0.17, 0.34);
+    this.fx.burst(
+      middle,
+      '#fff4d2',
+      this.settings.reducedEffects ? 10 : cuts > 0 ? 30 : 18,
+      cuts > 0 ? 5.5 : 3.2,
+      0.32,
+      1,
+    );
+    if (cuts > 0) {
+      if (!this.settings.reducedEffects) this.cameraRig.shake = Math.max(this.cameraRig.shake, 0.018);
+      this.audio.crash(34, middle, 'wall');
+    }
+  }
+  private updateCleaveAfterglow(realDt: number) {
+    const afterglow = this.cleaveAfterglow;
+    if (!afterglow) return;
+    afterglow.remaining -= realDt;
+    if (afterglow.remaining <= 0) {
+      this.clearCleaveAfterglow();
+      return;
+    }
+    afterglow.guide.material.opacity = 0.96 * (afterglow.remaining / afterglow.life);
+  }
+  private clearCleaveAfterglow() {
+    const afterglow = this.cleaveAfterglow;
+    if (!afterglow) return;
+    this.cleaveAfterglow = null;
+    this.scene.remove(afterglow.guide);
+    afterglow.guide.geometry.dispose();
+    afterglow.guide.material.dispose();
+  }
+  private cancelCleave() {
+    const state = this.cleaveDraw;
+    if (!state) return;
+    this.cleaveDraw = null;
+    this.scene.remove(state.guide);
+    state.guide.geometry.dispose();
+    state.guide.material.dispose();
+  }
   private cast() {
+    if (this.spell === 4) {
+      this.beginCleave();
+      return;
+    }
     const spell = SPELLS[this.spell];
     if (this.cooldowns[this.spell] > 0 || this.energy < spell.cost) {
       // Nothing to cast: instead of silence, the slot dips and the newest circle loses its
@@ -2607,9 +2722,6 @@ export class Game {
     if (this.spell === 0) {
       this.spawn(origin, direction.clone().multiplyScalar(40), 'player', spell.damage, hasTarget);
       this.fx.glyph(origin, direction, '#ffa34f', 0.27, 0.25);
-    } else if (this.spell === 4) {
-      const targetDistance = hasTarget ? this.player.distanceTo(this.boss.position) : 14;
-      this.stoneSpikes.cast(this.player, direction, targetDistance);
     } else if (this.spell === 1) {
       this.prisma.raiseCircle(hasTarget);
     } else {
@@ -2766,7 +2878,6 @@ export class Game {
       // Carve only the measured thin material span, then re-run CCD for the remaining path.
       if (p.kind === 'hammer')
         for (let n = 0; n < 4 && worldHit?.obstacle; n++) {
-          if (this.world.isDynamicWall(worldHit.obstacle)) break;
           const contact = p.last.clone().lerp(p.mesh.position, worldHit.t);
           const result = this.world.pierceThin(
             worldHit.obstacle,
@@ -2915,8 +3026,7 @@ export class Game {
         else if (worldHit.boss)
           this.damageBoss(p.damage, p.velocity.clone().normalize().multiplyScalar(1.7));
         if (worldHit.obstacle) {
-          const dynamic = this.world.isDynamicWall(worldHit.obstacle);
-          if (dynamic || p.kind === 'hammer' || p.kind === 'missile')
+          if (p.kind === 'hammer' || p.kind === 'missile')
             this.world.damageWall(
               worldHit.obstacle,
               p.mesh.position,
@@ -3152,8 +3262,10 @@ export class Game {
     this.fallHeld = this.fallTick = this.fallTime = 0;
   }
 
-  /** The charge of whatever the fire control is holding: a Prisma lance or a Nova. */
+  /** The held progress shared by charged spells and Cleave's stopped-time drawing window. */
   private heldSpell() {
+    if (this.spell === 4 && this.cleaveDraw)
+      return { progress: clamp(this.cleaveDraw.age / 1.35, 0, 1), charged: false };
     if (this.spell === 3) {
       if (this.fallPhase === 'build')
         return { progress: clamp(this.fallTime / FALL.build, 0, 1) * 0.25, charged: false };
@@ -3527,8 +3639,6 @@ export class Game {
     document.removeEventListener('visibilitychange', this.visibilityListener);
     this.clearProjectiles();
     this.fx.clear();
-    this.earthFists.dispose();
-    this.stoneSpikes.dispose();
     this.composer.dispose();
     this.impactFrame.dispose();
     this.renderer.dispose();

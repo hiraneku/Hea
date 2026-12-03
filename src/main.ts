@@ -30,7 +30,7 @@ import {
 const app = document.querySelector<HTMLDivElement>('#app')!;
 const settings = readSettings();
 const isTouch = matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 0;
-const spellIcons = [icons.flame, icons.prism, icons.nova, icons.gravity, icons.earth];
+const spellIcons = [icons.flame, icons.prism, icons.nova, icons.gravity, icons.cleave];
 
 /** A `KeyboardEvent.code` as a keycap: `KeyW` → `W`, `ShiftLeft` → `SHIFT`. */
 function keyLabel(code: string): string {
@@ -122,7 +122,7 @@ app.innerHTML = `
       <div id="pointer-tip">KLIK ARENA UNTUK MEMBIDIK <span>·</span> ESC UNTUK JEDA</div>
       <div class="desktop-hints"><div><kbd data-hint="forward">W</kbd><kbd data-hint="left">A</kbd><kbd data-hint="back">S</kbd><kbd data-hint="right">D</kbd><span>GERAK</span></div><div><kbd><span data-hint="rise">SPACE</span> / <span data-hint="descend">C</span></kbd><span>NAIK / TURUN</span><kbd data-hint="flight">F</kbd><span>MODE</span><kbd data-hint="focus">E</kbd><span>FOKUS BOSS</span></div><div class="hints-muted"><kbd data-hint="pace">T</kbd><span>JALAN / LARI / SPRINT</span><kbd data-hint="view">V</kbd><span>SUDUT PANDANG</span><kbd>R</kbd><span>ULANGI</span><kbd data-hint="cycle">Q</kbd><span>GANTI SIHIR</span></div></div>
       <div class="spell-dock">
-        <div class="spell-dock-label"><span>PILIH SIHIR</span><span class="cast-hint">${isTouch ? 'TAHAN TOMBOL SERANG' : 'KLIK KIRI UNTUK MENYERANG'}</span><button id="earth-battle-toggle" class="earth-battle-toggle" type="button" aria-label="Aktifkan ultimate sihir Batu: Battle Mode" aria-pressed="false" disabled hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 15.5 5.2 9l2.2 2.1L10 5l2 4 2.2-1.8L17 15.5H3Z"/><path d="M6.1 15.5h7.8"/></svg><span>ULTIMATE · BATTLE MODE</span><i></i></button></div>
+        <div class="spell-dock-label"><span>PILIH SIHIR</span><span class="cast-hint" id="cast-hint">${isTouch ? 'TAHAN TOMBOL SERANG' : 'KLIK KIRI UNTUK MENYERANG'}</span></div>
         <div class="spell-slots" id="spell-slots"></div>
         <div class="energy-row"><span>ENERGI</span><div class="meter energy-meter"><i id="energy-fill"></i></div><b id="energy-value">100</b></div>
       </div>
@@ -255,16 +255,6 @@ const dryUntil = Array(SPELLS.length).fill(0) as number[];
 
 function event(event: GameEvent) {
   if (event.type === 'mode') {
-    const earthToggle = document.querySelector<HTMLButtonElement>('#earth-battle-toggle');
-    if (earthToggle) {
-      const active = game?.earthBattleActive ?? false;
-      earthToggle.disabled = event.mode !== 'playing';
-      earthToggle.setAttribute('aria-pressed', String(active));
-      earthToggle.setAttribute(
-        'aria-label',
-        active ? 'Battle Mode aktif' : 'Aktifkan ultimate sihir Batu: Battle Mode',
-      );
-    }
     experience.dataset.mode = event.mode;
     $('#menu').hidden = event.mode !== 'menu';
     $('#hud').hidden =
@@ -370,7 +360,7 @@ function applySettings() {
 let grimoireSlot = 0;
 let grimoireSpell: SpellId = 3;
 let grimoireFilter = 'Semua';
-const SCHOOL_FILTERS = ['Semua', 'Api', 'Cahaya', 'Gravitasi', 'Batu'] as const;
+const SCHOOL_FILTERS = ['Semua', 'Api', 'Cahaya', 'Gravitasi'] as const;
 
 function renderSpellSlots() {
   const dock = document.querySelector<HTMLElement>('#spell-slots');
@@ -380,7 +370,7 @@ function renderSpellSlots() {
     settings.bindings.slot2,
     settings.bindings.slot3,
     settings.bindings.slot4,
-    settings.bindings.slot5,
+    'Digit5',
   ];
   dock.innerHTML = settings.loadout
     .map((id, i) => {
@@ -517,7 +507,7 @@ function renderPanel(type: Exclude<typeof panel, null>) {
       <div id="grimoire"></div>
       <div class="settings-row bindings-row"><div><label>Pemetaan tombol</label><p>Klik tombol, lalu tekan tombol baru.<br>Menukar otomatis bila sudah dipakai.</p></div><button id="bindings-reset" class="quiet-button">ATUR ULANG</button></div>
       <div class="bindings">${BINDING_ACTIONS.map((a) => `<div class="binding-row"><span>${a.label}</span><button class="bind-button" data-bind="${a.id}" aria-label="Ubah tombol ${a.label}">${keyLabel(settings.bindings[a.id])}</button></div>`).join('')}</div>
-      <p class="panel-note">Mode Tinggi mengaktifkan bayangan dinamis dan bloom. Mode Ringan mengurangi partikel dan resolusi render. Statistik performa membantu menakar apakah perangkatmu menjaga 60 FPS. Tombol panah, Esc/P (jeda), Tab (ganti sihir) dan 1–4 (slot sihir) selalu aktif sebagai cadangan.</p>
+      <p class="panel-note">Mode Tinggi mengaktifkan bayangan dinamis dan bloom. Mode Ringan mengurangi partikel dan resolusi render. Statistik performa membantu menakar apakah perangkatmu menjaga 60 FPS. Tombol panah, Esc/P (jeda), Tab (ganti sihir) dan 1–5 (slot sihir) selalu aktif sebagai cadangan.</p>
       <button class="primary-button full-width" id="panel-done"><span>SIMPAN & KEMBALI</span>${icons.arrow}</button>`;
   } else if (type === 'reference') {
     content = `<div class="control-tabs"><button id="reference-one">REFERENSI 1</button><button id="reference-two" class="active">REFERENSI 2</button></div><video class="reference-video" src="${reference2Url}" controls playsinline autoplay muted loop preload="metadata" aria-label="Video referensi asli dari repositori"></video><p class="panel-note">Referensi 2 dari repo, 11,75 detik: kepingan shield heksagonal dan rentetan api. Referensi 1 tetap tersedia. Pilihan fisika dan timing yang tidak terlihat di video tetap berupa tuning prototipe.</p>`;
@@ -795,27 +785,18 @@ function updateHud(s: Snapshot) {
     $('#touch-fire').style.setProperty('--element', SPELLS[s.spell].color);
     lastSpell = s.spell;
   }
+  $('#cast-hint').textContent =
+    s.spell === 4
+      ? isTouch
+        ? 'TAHAN SERANG + SAPU KAMERA, LEPAS'
+        : 'TAHAN KLIK KIRI + SAPU, LEPAS'
+      : isTouch
+        ? 'TAHAN TOMBOL SERANG'
+        : 'KLIK KIRI UNTUK MENYERANG';
   $('#touch-fire').classList.toggle(
     'cooling',
     s.cooldowns[s.spell] > 0 || s.energy < SPELLS[s.spell].cost,
   );
-  const earthUltimate = $<HTMLButtonElement>('#earth-battle-toggle');
-  earthUltimate.hidden = s.spell !== 4;
-  earthUltimate.disabled =
-    s.mode !== 'playing' || s.earthBattleActive || s.earthUltimateCooldown > 0 || s.energy < 55;
-  earthUltimate.setAttribute('aria-pressed', String(s.earthBattleActive));
-  earthUltimate.setAttribute(
-    'aria-label',
-    s.earthBattleActive ? 'Battle Mode aktif' : 'Aktifkan ultimate sihir Batu: Battle Mode',
-  );
-  earthUltimate.title = s.earthBattleActive
-    ? 'Battle Mode aktif'
-    : s.earthUltimateCooldown > 0
-      ? 'Ultimate Battle Mode sedang cooldown'
-      : s.energy < 55
-        ? 'Perlu 55 energi untuk Battle Mode'
-        : 'Ultimate sihir Batu · Battle Mode · 55 energi · 8,5 detik';
-  earthUltimate.style.setProperty('--ultimate-cooldown', String(s.earthUltimateCooldown));
   $('#touch-dash').classList.toggle('cooling', s.dash < 1);
   $('#flight-state').textContent = {
     contact: 'KONTAK',
@@ -889,17 +870,6 @@ async function boot() {
     $('#demo-play').onclick = start;
     $('#demo-button').onclick = () => game.demo();
     $('#demo-exit').onclick = menu;
-    $('#earth-battle-toggle').onclick = (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const active = game.activateEarthBattle();
-      const button = $<HTMLButtonElement>('#earth-battle-toggle');
-      button.setAttribute('aria-pressed', String(active));
-      button.setAttribute(
-        'aria-label',
-        active ? 'Battle Mode aktif' : 'Aktifkan ultimate sihir Batu: Battle Mode',
-      );
-    };
     $('#brand').onclick = () => {
       if (game.snapshot.mode === 'playing') game.pause();
       else if (game.snapshot.mode === 'demo') menu();

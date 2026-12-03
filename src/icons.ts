@@ -22,9 +22,7 @@ export const icons = {
   gravity: svg(
     '<path d="M12 2v11m0 0 4.5-4.5M12 13 7.5 8.5"/><path d="M4 18.5c2.4 1.5 5.1 2.3 8 2.3s5.6-.8 8-2.3M7 15.2c1.6.7 3.3 1 5 1s3.4-.3 5-1"/>',
   ),
-  earth: svg(
-    '<path d="M3 20h18M6.5 19.5 17 3l-2.8 13 5.3 3.5H6.5Z"/><path d="m10.5 13.2 4-4.1-1.1 6.3"/>',
-  ),
+  cleave: svg('<path d="m4 19 12-14 4 4L6 21M4 19l-1 3 3-1m10-16 2-2 4 4-2 2"/><path d="M7 14h8" opacity=".55"/>'),
   dash: svg('<path d="m10 5 7 7-7 7m-7-2h5M1 12h6M3 7h5"/>'),
   shield: svg('<path d="m12 2 8 4v6c0 5-8 10-8 10S4 17 4 12V6l8-4Z"/><path d="m8 12 3 3 5-6"/>'),
   jump: svg('<path d="m6 12 6-7 6 7m-6-7v14M5 2h14"/>'),
